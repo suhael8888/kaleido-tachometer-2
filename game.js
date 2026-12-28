@@ -62,6 +62,7 @@
       shardStates: [], // populated in resetInteractions()
       pulses: [], // glowing ring bursts on object interaction
     },
+    unstableTiles: [],
     tachNodes: [
       { x: 0.25, y: 0.78, flywheelIdx: 0, level: 1, active: false, color: '#ffd166', needleAngle: 0 },
       { x: 0.75, y: 0.78, flywheelIdx: 1, level: 1, active: false, color: '#ffd166', needleAngle: 0 },
@@ -138,6 +139,12 @@
       { active: true, respawnTimer: 0 },
       { active: true, respawnTimer: 0 },
     ]);
+    state.unstableTiles = ENVIRONMENT.unstableTiles.map((tile) => ({
+      ...tile,
+      status: 'solid', // 'solid' | 'shaking' | 'collapsed'
+      collapseTimer: 2.0, // exact 2-second collapse after step
+      respawnTimer: 0,
+    }));
   }
 
   /**
@@ -480,6 +487,11 @@
     shardPairs: [
       { offsetX: 0.17, y: 0.54, size: 15, color: '#ff4fd8', phase: 0 },
       { offsetX: 0.32, y: 0.3, size: 13, color: '#38f2ff', phase: 1.6 },
+    ],
+    unstableTiles: [
+      { x: 0.39, y: 0.64, w: 0.085, h: 0.028 },
+      { x: 0.61, y: 0.64, w: 0.085, h: 0.028 },
+      { x: 0.5, y: 0.72, w: 0.1, h: 0.028 },
     ],
   };
 
@@ -865,7 +877,73 @@
   }
 
   /**
-   * Renders the full single-screen Phase 3–8 stained-glass environment.
+   * Draws unstable stained-glass floor tiles with crack lines, shake warning,
+   * and exact 2.0s collapse countdown before dropping.
+   */
+  function drawUnstableTiles(t) {
+    const { width, height } = state;
+
+    for (const tile of state.unstableTiles) {
+      if (tile.status === 'collapsed') continue;
+
+      const pw = width * tile.w;
+      const ph = height * tile.h;
+      const isShaking = tile.status === 'shaking';
+      const urgency = isShaking ? 1 - tile.collapseTimer / 2.0 : 0;
+      const shakeX = isShaking ? Math.sin(t * (38 + urgency * 35)) * (2 + urgency * 3.5) : 0;
+      const shakeY = isShaking ? Math.cos(t * 44) * (1 + urgency * 1.8) : 0;
+
+      const px = width * tile.x + shakeX;
+      const py = height * tile.y + shakeY;
+      const x = px - pw / 2;
+      const y = py - ph / 2;
+      const borderColor = isShaking ? '#ff5c77' : '#ff9f1c';
+
+      ctx.save();
+      if (state.settings.glowEffects && isShaking) {
+        ctx.shadowBlur = 14 + urgency * 10;
+        ctx.shadowColor = '#ff5c77';
+      }
+
+      ctx.fillStyle = isShaking ? 'rgba(64, 16, 28, 0.92)' : 'rgba(38, 24, 18, 0.88)';
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = isShaking ? 2.5 : 1.8;
+      ctx.beginPath();
+      ctx.roundRect(x, y, pw, ph, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cracked glass lines
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = isShaking ? '#ff99aa' : 'rgba(255, 209, 102, 0.6)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x + pw * 0.25, y);
+      ctx.lineTo(x + pw * 0.36, y + ph * 0.6);
+      ctx.lineTo(x + pw * 0.5, y + ph);
+      ctx.moveTo(x + pw * 0.72, y);
+      ctx.lineTo(x + pw * 0.64, y + ph * 0.55);
+      ctx.stroke();
+
+      // Countdown bar & seconds label while shaking
+      if (isShaking) {
+        const ratio = Math.max(0, tile.collapseTimer / 2.0);
+        ctx.fillStyle = '#ff5c77';
+        ctx.fillRect(x + 4, y + ph - 4, (pw - 8) * ratio, 3);
+
+        ctx.fillStyle = '#ffd1d9';
+        ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`${Math.max(0, tile.collapseTimer).toFixed(1)}s`, px, y - 3);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders the full single-screen Phase 3–14 stained-glass environment.
    */
   function renderGameEnvironment(cx, cy, t) {
     const { width, height } = state;
@@ -890,13 +968,13 @@
       );
     });
 
-    // 3. Tachometer control nodes & flywheel conduits
+    // 4. Tachometer control nodes & flywheel conduits
     drawTachometerNodes(t);
 
-    // 4. Symmetry-shard mechanisms
+    // 5. Symmetry-shard mechanisms
     drawSymmetryShards(cx, width, height, t);
 
-    // 5. Stained-glass platforms
+    // 6. Stained-glass platforms
     for (const plat of ENVIRONMENT.platforms) {
       drawPlatform(
         width * plat.x,
@@ -906,6 +984,9 @@
         plat.color
       );
     }
+
+    // 7. Unstable floor tiles (2-second collapse)
+    drawUnstableTiles(t);
   }
 
   /**
@@ -995,6 +1076,49 @@
           p.vy = 0;
           p.grounded = true;
           break;
+        }
+      }
+
+      // Unstable floor tile collisions (trigger 2.0s collapse countdown on step)
+      if (!p.grounded) {
+        for (const tile of state.unstableTiles) {
+          if (tile.status === 'collapsed') continue;
+
+          const tileLeft = width * (tile.x - tile.w / 2);
+          const tileRight = width * (tile.x + tile.w / 2);
+          const tileTop = height * (tile.y - tile.h / 2);
+
+          const withinX = px + halfW * 0.8 > tileLeft && px - halfW * 0.8 < tileRight;
+          const crossedTop = prevY <= tileTop + 6 && py >= tileTop;
+
+          if (withinX && crossedTop) {
+            py = tileTop;
+            p.vy = 0;
+            p.grounded = true;
+            if (tile.status === 'solid') {
+              tile.status = 'shaking';
+              tile.collapseTimer = 2.0;
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // Update unstable tile timers (exact 2.0s collapse, 4.0s respawn)
+    for (const tile of state.unstableTiles) {
+      if (tile.status === 'shaking') {
+        tile.collapseTimer -= dt;
+        if (tile.collapseTimer <= 0) {
+          tile.status = 'collapsed';
+          tile.respawnTimer = 4.0;
+          spawnPulse(width * tile.x, height * tile.y, '#ff5c77', 42);
+        }
+      } else if (tile.status === 'collapsed') {
+        tile.respawnTimer -= dt;
+        if (tile.respawnTimer <= 0) {
+          tile.status = 'solid';
+          tile.collapseTimer = 2.0;
         }
       }
     }
