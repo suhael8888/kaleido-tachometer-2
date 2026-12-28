@@ -62,6 +62,12 @@
       shardStates: [], // populated in resetInteractions()
       pulses: [], // glowing ring bursts on object interaction
     },
+    tachNodes: [
+      { x: 0.25, y: 0.78, flywheelIdx: 0, level: 1, active: false, color: '#ffd166', needleAngle: 0 },
+      { x: 0.75, y: 0.78, flywheelIdx: 1, level: 1, active: false, color: '#ffd166', needleAngle: 0 },
+      { x: 0.5, y: 0.34, flywheelIdx: 2, level: 1, active: false, color: '#38f2ff', needleAngle: 0 },
+    ],
+    flywheelAngles: [0, 0, 0],
   };
 
   /** @type {HTMLCanvasElement | null} */
@@ -150,7 +156,62 @@
   }
 
   /**
-   * Handles keyboard input for WASD and Arrow keys.
+   * Cycles a tachometer node's active state and RPM level (0 -> 1 -> 2 -> 3 -> 0).
+   */
+  function adjustTachNode(node) {
+    if (!node) return;
+    if (!node.active) {
+      node.active = true;
+      node.level = 1;
+    } else {
+      node.level = (node.level + 1) % 4;
+      node.active = node.level > 0;
+    }
+    const nx = state.width * node.x;
+    const ny = state.height * node.y;
+    spawnPulse(nx, ny, node.color, 44);
+  }
+
+  /**
+   * Returns the tachometer node closest to the player in pixel coordinates.
+   */
+  function getNearestTachNode() {
+    const px = state.player.x * state.width;
+    const py = state.player.y * state.height - state.player.height * 0.5;
+    let best = null;
+    let bestDist = Infinity;
+
+    for (const node of state.tachNodes) {
+      const dist = Math.hypot(px - node.x * state.width, py - node.y * state.height);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = node;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Handles mouse clicks on tachometer control nodes.
+   */
+  function handleCanvasClick(event) {
+    if (state.screen !== 'playing') return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = event.clientX - rect.left;
+    const my = event.clientY - rect.top;
+
+    for (const node of state.tachNodes) {
+      const nx = state.width * node.x;
+      const ny = state.height * node.y;
+      if (Math.hypot(mx - nx, my - ny) <= 30) {
+        adjustTachNode(node);
+        return;
+      }
+    }
+  }
+
+  /**
+   * Handles keyboard input for WASD, Arrow keys, and Spacebar tachometer control.
    */
   function handleKeyChange(event, isDown) {
     switch (event.code) {
@@ -175,18 +236,25 @@
         state.keys.down = isDown;
         event.preventDefault();
         break;
+      case 'Space':
+        if (isDown && !event.repeat && state.screen === 'playing') {
+          adjustTachNode(getNearestTachNode());
+        }
+        event.preventDefault();
+        break;
       default:
         break;
     }
   }
 
   /**
-   * Wires up menu, navigation, and keyboard controls.
+   * Wires up menu, navigation, mouse, and keyboard controls.
    */
   function bindUI() {
     playBtn?.addEventListener('click', () => setScreen('playing'));
     backToMenuBtn?.addEventListener('click', () => setScreen('menu'));
 
+    canvas.addEventListener('click', handleCanvasClick);
     window.addEventListener('keydown', (event) => handleKeyChange(event, true));
     window.addEventListener('keyup', (event) => handleKeyChange(event, false));
 
@@ -588,7 +656,92 @@
   }
 
   /**
-   * Renders the full single-screen Phase 3 stained-glass environment.
+   * Draws interactive symmetry-shard tachometer control nodes connected to flywheels.
+   */
+  function drawTachometerNodes(t) {
+    const { width, height } = state;
+    const nearest = getNearestTachNode();
+
+    for (const node of state.tachNodes) {
+      const nx = width * node.x;
+      const ny = height * node.y;
+      const fw = ENVIRONMENT.flywheels[node.flywheelIdx];
+      const fx = width * fw.x;
+      const fy = height * fw.y;
+      const r = 22;
+
+      // Glowing conduit connecting node to its flywheel
+      ctx.save();
+      ctx.strokeStyle = node.color;
+      ctx.globalAlpha = node.active ? 0.55 + Math.sin(t * (2 + node.level * 2)) * 0.2 : 0.2;
+      ctx.lineWidth = node.active ? 3 : 1.5;
+      ctx.setLineDash(node.active ? [8, 5] : [4, 6]);
+      ctx.lineDashOffset = node.active ? -t * (18 + node.level * 24) : 0;
+      ctx.beginPath();
+      ctx.moveTo(nx, ny);
+      ctx.lineTo(fx, fy);
+      ctx.stroke();
+      ctx.restore();
+
+      // Tachometer dial body
+      ctx.save();
+      ctx.translate(nx, ny);
+
+      if (state.settings.glowEffects && node.active) {
+        ctx.shadowBlur = 16 + node.level * 4;
+        ctx.shadowColor = node.color;
+      }
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fillStyle = node.active ? 'rgba(14, 20, 42, 0.92)' : 'rgba(10, 12, 24, 0.78)';
+      ctx.fill();
+      ctx.lineWidth = node === nearest ? 2.5 : 1.8;
+      ctx.strokeStyle = node.active ? node.color : 'rgba(255, 255, 255, 0.35)';
+      ctx.stroke();
+
+      // Dial tick marks
+      ctx.shadowBlur = 0;
+      for (let i = 0; i <= 3; i++) {
+        const a = -Math.PI * 0.8 + (i / 3) * (Math.PI * 1.6);
+        ctx.strokeStyle = i <= node.level && node.active ? node.color : 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r - 6), Math.sin(a) * (r - 6));
+        ctx.lineTo(Math.cos(a) * (r - 2), Math.sin(a) * (r - 2));
+        ctx.stroke();
+      }
+
+      // Sweeping RPM needle
+      ctx.save();
+      ctx.rotate(node.needleAngle);
+      ctx.strokeStyle = node.active ? '#ffffff' : '#8b95b5';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(r - 7, 0);
+      ctx.stroke();
+      ctx.restore();
+
+      // Center pin
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fillStyle = node.active ? node.color : '#8b95b5';
+      ctx.fill();
+
+      // Subtle level readout below dial
+      ctx.fillStyle = node.active ? '#f8faff' : '#8b95b5';
+      ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(node.active ? `RPM x${node.level}` : 'IDLE', 0, r + 5);
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders the full single-screen Phase 3–6 stained-glass environment.
    */
   function renderGameEnvironment(cx, cy, t) {
     const { width, height } = state;
@@ -597,22 +750,25 @@
     // 1. Rose-window architectural tracery & decorative patterns
     drawRoseWindowTracery(cx, cy, arenaR, t);
 
-    // 2. Mechanical rotating flywheels
-    for (const fw of ENVIRONMENT.flywheels) {
+    // 2. Mechanical rotating flywheels (driven by tachometer nodes)
+    ENVIRONMENT.flywheels.forEach((fw, idx) => {
       drawFlywheel(
         width * fw.x,
         height * fw.y,
         Math.min(width, height) * fw.r,
         fw.spokes,
-        t * fw.speed,
+        state.flywheelAngles[idx] || 0,
         fw.color
       );
-    }
+    });
 
-    // 3. Symmetry-shard mechanisms
+    // 3. Tachometer control nodes & flywheel conduits
+    drawTachometerNodes(t);
+
+    // 4. Symmetry-shard mechanisms
     drawSymmetryShards(cx, width, height, t);
 
-    // 4. Stained-glass platforms
+    // 5. Stained-glass platforms
     for (const plat of ENVIRONMENT.platforms) {
       drawPlatform(
         width * plat.x,
@@ -896,12 +1052,31 @@
   }
 
   /**
+   * Updates tachometer node needles and flywheel rotation angles.
+   */
+  function updateTachometers(dt) {
+    const speedMultipliers = [0.25, 1.0, 1.9, 3.0];
+
+    for (const node of state.tachNodes) {
+      const targetAngle = node.active
+        ? -Math.PI * 0.8 + (node.level / 3) * (Math.PI * 1.6)
+        : -Math.PI * 0.8;
+      node.needleAngle += (targetAngle - node.needleAngle) * Math.min(1, dt * 8);
+
+      const fw = ENVIRONMENT.flywheels[node.flywheelIdx];
+      const mult = node.active ? speedMultipliers[node.level] : speedMultipliers[0];
+      state.flywheelAngles[node.flywheelIdx] += fw.speed * mult * dt;
+    }
+  }
+
+  /**
    * Updates game logic.
    * @param {number} dt - Delta time in seconds since the previous frame.
    */
   function update(dt) {
     state.elapsedTime += dt;
     if (state.screen === 'playing') {
+      updateTachometers(dt);
       updatePlayer(dt);
     }
   }
