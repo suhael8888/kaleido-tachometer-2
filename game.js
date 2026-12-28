@@ -225,31 +225,289 @@
   }
 
   /**
-   * Renders a minimal placeholder when the user clicks Play (ready for Phase 3 gameplay).
+   * Single-screen Phase 3 environment layout in normalized coordinates (0..1).
    */
-  function renderPlayingPlaceholder(cx, cy) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(10, 14, 30, 0.65)';
-    ctx.strokeStyle = 'rgba(56, 242, 255, 0.55)';
-    ctx.lineWidth = 2;
+  const ENVIRONMENT = {
+    platforms: [
+      { x: 0.5, y: 0.84, w: 0.52, h: 0.04, color: '#38f2ff' }, // main base
+      { x: 0.24, y: 0.64, w: 0.2, h: 0.032, color: '#ff4fd8' }, // lower-left wing
+      { x: 0.76, y: 0.64, w: 0.2, h: 0.032, color: '#ff4fd8' }, // lower-right wing
+      { x: 0.5, y: 0.48, w: 0.24, h: 0.034, color: '#ffd166' }, // center sanctuary
+      { x: 0.16, y: 0.36, w: 0.13, h: 0.028, color: '#34f5a8' }, // upper-left perch
+      { x: 0.84, y: 0.36, w: 0.13, h: 0.028, color: '#34f5a8' }, // upper-right perch
+    ],
+    flywheels: [
+      { x: 0.13, y: 0.78, r: 0.09, spokes: 8, speed: 0.65, color: '#ffd166' },
+      { x: 0.87, y: 0.78, r: 0.09, spokes: 8, speed: -0.65, color: '#ffd166' },
+      { x: 0.5, y: 0.22, r: 0.068, spokes: 6, speed: 0.9, color: '#38f2ff' },
+    ],
+    shardPairs: [
+      { offsetX: 0.17, y: 0.54, size: 15, color: '#ff4fd8', phase: 0 },
+      { offsetX: 0.32, y: 0.3, size: 13, color: '#38f2ff', phase: 1.6 },
+    ],
+  };
 
-    const w = 340;
-    const h = 92;
+  /**
+   * Draws decorative rose-window stone/brass tracery and geometric patterns.
+   */
+  function drawRoseWindowTracery(cx, cy, arenaR, t) {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Outer brass bezel rings
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.48)';
+    ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 16);
+    ctx.arc(0, 0, arenaR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(10, 12, 24, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, arenaR * 0.94, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Radial mullions
+    const mullionCount = 12;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < mullionCount; i++) {
+      const a = (i * Math.PI * 2) / mullionCount;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * arenaR * 0.14, Math.sin(a) * arenaR * 0.14);
+      ctx.lineTo(Math.cos(a) * arenaR * 0.94, Math.sin(a) * arenaR * 0.94);
+      ctx.stroke();
+    }
+
+    // Decorative diamond medallions along the outer border
+    const medallionR = arenaR * 0.97;
+    const pulse = 0.75 + Math.sin(t * 2) * 0.25;
+    for (let i = 0; i < mullionCount; i++) {
+      const a = (i * Math.PI * 2) / mullionCount + Math.PI / mullionCount;
+      const mx = Math.cos(a) * medallionR;
+      const my = Math.sin(a) * medallionR;
+      const color = CONFIG.palette[i % CONFIG.palette.length];
+
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(a);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.75 * pulse;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(4, 0);
+      ctx.lineTo(0, 6);
+      ctx.lineTo(-4, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws a single rotating brass-and-glass flywheel.
+   */
+  function drawFlywheel(x, y, radius, spokes, angle, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    if (state.settings.glowEffects) {
+      ctx.shadowBlur = 16;
+      ctx.shadowColor = color;
+    }
+
+    // Outer gear teeth
+    const teeth = spokes * 2;
+    ctx.fillStyle = '#242942';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < teeth; i++) {
+      const a = (i * Math.PI * 2) / teeth;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.roundRect(radius * 0.94, -3.5, radius * 0.14, 7, 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Rim ring
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(4, radius * 0.14);
+    ctx.stroke();
+
+    // Inner glass backing
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.86, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(12, 16, 34, 0.72)';
+    ctx.fill();
+
+    // Spokes
+    ctx.strokeStyle = 'rgba(255, 230, 160, 0.72)';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < spokes; i++) {
+      const a = (i * Math.PI * 2) / spokes;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * radius * 0.88, Math.sin(a) * radius * 0.88);
+      ctx.stroke();
+    }
+
+    // Glowing hub
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.22, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws a single stained-glass platform with glowing trim and rivets.
+   */
+  function drawPlatform(px, py, pw, ph, color) {
+    const x = px - pw / 2;
+    const y = py - ph / 2;
+
+    ctx.save();
+    if (state.settings.glowEffects) {
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = color;
+    }
+
+    const grad = ctx.createLinearGradient(x, y, x, y + ph);
+    grad.addColorStop(0, `${color}dd`);
+    grad.addColorStop(0.35, 'rgba(18, 24, 48, 0.92)');
+    grad.addColorStop(1, 'rgba(8, 10, 22, 0.96)');
+
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, pw, ph, ph / 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#f8faff';
-    ctx.font = '700 18px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('GAME SCREEN READY', cx, cy - 12);
+    // Top highlight bevel
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + ph / 2, y + 3);
+    ctx.lineTo(x + pw - ph / 2, y + 3);
+    ctx.stroke();
 
-    ctx.fillStyle = '#c2cce8';
-    ctx.font = '400 13px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Phase 3 gameplay will render here.', cx, cy + 16);
+    // Brass corner rivets
+    ctx.fillStyle = '#ffd166';
+    const rivetInset = Math.max(10, ph * 0.65);
+    ctx.beginPath();
+    ctx.arc(x + rivetInset, py, 2.2, 0, Math.PI * 2);
+    ctx.arc(x + pw - rivetInset, py, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
+  }
+
+  /**
+   * Draws paired symmetry-shard mechanisms linked by a glowing harmonic beam.
+   */
+  function drawSymmetryShards(cx, width, height, t) {
+    for (const pair of ENVIRONMENT.shardPairs) {
+      const bob = Math.sin(t * 2.1 + pair.phase) * 6;
+      const y = height * pair.y + bob;
+      const leftX = cx - width * pair.offsetX;
+      const rightX = cx + width * pair.offsetX;
+      const spin = t * 1.1 + pair.phase;
+
+      // Connecting symmetry beam
+      ctx.save();
+      ctx.strokeStyle = pair.color;
+      ctx.globalAlpha = 0.24 + Math.sin(t * 3 + pair.phase) * 0.1;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 8]);
+      ctx.beginPath();
+      ctx.moveTo(leftX, y);
+      ctx.lineTo(rightX, y);
+      ctx.stroke();
+      ctx.restore();
+
+      // Mirrored diamond crystal shards
+      for (const [sx, dir] of [[leftX, 1], [rightX, -1]]) {
+        ctx.save();
+        ctx.translate(sx, y);
+        ctx.rotate(spin * dir);
+
+        if (state.settings.glowEffects) {
+          ctx.shadowBlur = 18;
+          ctx.shadowColor = pair.color;
+        }
+
+        const s = pair.size;
+        ctx.beginPath();
+        ctx.moveTo(0, -s);
+        ctx.lineTo(s * 0.68, 0);
+        ctx.lineTo(0, s);
+        ctx.lineTo(-s * 0.68, 0);
+        ctx.closePath();
+
+        ctx.fillStyle = `${pair.color}88`;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Inner core facet
+        ctx.beginPath();
+        ctx.arc(0, 0, s * 0.22, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+
+        ctx.restore();
+      }
+    }
+  }
+
+  /**
+   * Renders the full single-screen Phase 3 stained-glass environment.
+   */
+  function renderGameEnvironment(cx, cy, t) {
+    const { width, height } = state;
+    const arenaR = Math.min(width, height) * 0.46;
+
+    // 1. Rose-window architectural tracery & decorative patterns
+    drawRoseWindowTracery(cx, cy, arenaR, t);
+
+    // 2. Mechanical rotating flywheels
+    for (const fw of ENVIRONMENT.flywheels) {
+      drawFlywheel(
+        width * fw.x,
+        height * fw.y,
+        Math.min(width, height) * fw.r,
+        fw.spokes,
+        t * fw.speed,
+        fw.color
+      );
+    }
+
+    // 3. Symmetry-shard mechanisms
+    drawSymmetryShards(cx, width, height, t);
+
+    // 4. Stained-glass platforms
+    for (const plat of ENVIRONMENT.platforms) {
+      drawPlatform(
+        width * plat.x,
+        height * plat.y,
+        width * plat.w,
+        height * plat.h,
+        plat.color
+      );
+    }
   }
 
   /**
@@ -275,7 +533,7 @@
     renderStainedGlassBackground(cx, cy, maxR, state.elapsedTime);
 
     if (state.screen === 'playing') {
-      renderPlayingPlaceholder(cx, cy);
+      renderGameEnvironment(cx, cy, state.elapsedTime);
     }
   }
 
