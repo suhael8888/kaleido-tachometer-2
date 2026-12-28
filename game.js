@@ -68,6 +68,9 @@
       { x: 0.5, y: 0.34, flywheelIdx: 2, level: 1, active: false, color: '#38f2ff', needleAngle: 0 },
     ],
     flywheelAngles: [0, 0, 0],
+    flywheelRpm: [1200, 1200, 1500],
+    redlineRpm: 9000,
+    safeMaxRpm: 8850, // hard governor cap strictly below redline
   };
 
   /** @type {HTMLCanvasElement | null} */
@@ -472,11 +475,29 @@
   }
 
   /**
-   * Draws a single rotating brass-and-glass flywheel.
+   * Draws a single rotating brass-and-glass flywheel with live RPM display.
    */
-  function drawFlywheel(x, y, radius, spokes, angle, color) {
+  function drawFlywheel(x, y, radius, spokes, angle, color, rpm = 0) {
+    const ratio = Math.min(1, rpm / state.redlineRpm);
+    const gaugeColor = ratio > 0.85 ? '#ff5c77' : ratio > 0.65 ? '#ffd166' : color;
+
     ctx.save();
     ctx.translate(x, y);
+
+    // Outer RPM progress arc (relative to redline)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 1.18, -Math.PI * 0.8, Math.PI * 0.8);
+    ctx.stroke();
+
+    ctx.strokeStyle = gaugeColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 1.18, -Math.PI * 0.8, -Math.PI * 0.8 + ratio * Math.PI * 1.6);
+    ctx.stroke();
+    ctx.restore();
+
     ctx.rotate(angle);
 
     if (state.settings.glowEffects) {
@@ -527,9 +548,18 @@
     // Glowing hub
     ctx.beginPath();
     ctx.arc(0, 0, radius * 0.22, 0, Math.PI * 2);
-    ctx.fillStyle = color;
+    ctx.fillStyle = gaugeColor;
     ctx.fill();
 
+    ctx.restore();
+
+    // Live numeric RPM readout below the flywheel
+    ctx.save();
+    ctx.fillStyle = gaugeColor;
+    ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`${Math.round(rpm)} RPM`, x, y + radius * 1.26);
     ctx.restore();
   }
 
@@ -758,7 +788,8 @@
         Math.min(width, height) * fw.r,
         fw.spokes,
         state.flywheelAngles[idx] || 0,
-        fw.color
+        fw.color,
+        state.flywheelRpm[idx] || 0
       );
     });
 
@@ -1052,21 +1083,34 @@
   }
 
   /**
-   * Updates tachometer node needles and flywheel rotation angles.
+   * Updates tachometer node needles, continuously changing flywheel RPMs,
+   * and rotation angles while enforcing the safe limit below redline.
    */
   function updateTachometers(dt) {
-    const speedMultipliers = [0.25, 1.0, 1.9, 3.0];
+    const baseTargets = [1200, 3200, 5800, 8200];
 
-    for (const node of state.tachNodes) {
+    state.tachNodes.forEach((node, idx) => {
       const targetAngle = node.active
         ? -Math.PI * 0.8 + (node.level / 3) * (Math.PI * 1.6)
         : -Math.PI * 0.8;
       node.needleAngle += (targetAngle - node.needleAngle) * Math.min(1, dt * 8);
 
+      // Continuous harmonic fluctuation so RPM values change dynamically
+      const baseRpm = node.active ? baseTargets[node.level] : baseTargets[0];
+      const wave =
+        Math.sin(state.elapsedTime * (1.2 + idx * 0.45) + idx * 1.7) * 420 +
+        Math.sin(state.elapsedTime * 2.9 + idx) * 180;
+      const desiredRpm = Math.min(state.safeMaxRpm, Math.max(600, baseRpm + wave));
+
+      // Smoothly ramp current RPM toward desired RPM, clamped strictly below redline
+      const currentRpm = state.flywheelRpm[node.flywheelIdx];
+      const nextRpm = currentRpm + (desiredRpm - currentRpm) * Math.min(1, dt * 2.4);
+      state.flywheelRpm[node.flywheelIdx] = Math.min(state.safeMaxRpm, Math.max(400, nextRpm));
+
       const fw = ENVIRONMENT.flywheels[node.flywheelIdx];
-      const mult = node.active ? speedMultipliers[node.level] : speedMultipliers[0];
-      state.flywheelAngles[node.flywheelIdx] += fw.speed * mult * dt;
-    }
+      const speedRatio = state.flywheelRpm[node.flywheelIdx] / 3000;
+      state.flywheelAngles[node.flywheelIdx] += fw.speed * speedRatio * dt;
+    });
   }
 
   /**
