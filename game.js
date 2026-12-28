@@ -80,6 +80,7 @@
     hud: {
       score: 0,
       playTime: 0,
+      timeLimit: 90, // seconds countdown per stage
       level: 1,
       unstableThreshold: 0.78, // ratio of redlineRpm
       anyUnstable: false,
@@ -157,6 +158,25 @@
    */
   function spawnPulse(x, y, color, maxRadius = 46) {
     state.interactions.pulses.push({ x, y, color, r: 8, maxRadius, alpha: 1 });
+  }
+
+  /**
+   * Triggers the Game Over overlay with a specific failure reason.
+   * @param {string} reason
+   */
+  function triggerGameOver(reason) {
+    const g = state.hud.guide;
+    if (g.failed || g.level1Completed) return;
+    g.failed = true;
+    const currentTotal = Math.floor(state.hud.score) + state.interactions.shardsCollected * 100;
+    const failTitle = levelFailPanel?.querySelector('h2');
+    const failDesc = levelFailPanel?.querySelector('p');
+    if (failTitle) failTitle.textContent = 'Game Over';
+    if (failDesc) failDesc.textContent = reason;
+    if (failScoreText) {
+      failScoreText.textContent = `Score: ${currentTotal}  •  Held: ${g.safeHoldTime.toFixed(1)}s`;
+    }
+    levelFailPanel?.classList.remove('is-hidden');
   }
 
   /**
@@ -1146,12 +1166,16 @@
       if (p.vy < 0) p.vy = 0;
     }
 
-    // Floor fallback so player never leaves the single-screen arena
+    // Floor danger zone: falling off the bottom triggers Game Over
     const floorY = height * 0.96;
     if (py > floorY) {
       py = floorY;
       p.vy = 0;
       p.grounded = true;
+      if (state.screen === 'playing' && !state.hud.guide.failed && !state.hud.guide.level1Completed) {
+        spawnPulse(px, py, '#ff5c77', 54);
+        triggerGameOver('You fell into the abyss below the rose window.');
+      }
     }
 
     // Interactive Symmetry-Shard collisions
@@ -1459,14 +1483,14 @@
         g.safeHoldTime = Math.max(0, g.safeHoldTime - dt * 1.5);
         g.overheatTime += dt;
         if (g.overheatTime >= g.overheatLimit) {
-          g.failed = true;
-          const currentTotal = Math.floor(state.hud.score) + state.interactions.shardsCollected * 100;
-          if (failScoreText) {
-            failScoreText.textContent = `Score: ${currentTotal}  •  Held: ${g.safeHoldTime.toFixed(1)}s`;
-          }
-          levelFailPanel?.classList.remove('is-hidden');
+          triggerGameOver('A flywheel overheated past the redline limit.');
         }
       }
+    }
+
+    // Timer expiration lose condition
+    if (!g.failed && !g.level1Completed && state.hud.playTime >= state.hud.timeLimit) {
+      triggerGameOver('Time expired before stabilizing the rose window.');
     }
   }
 
@@ -1481,8 +1505,9 @@
   function drawHud() {
     const { width, height, hud, redlineRpm, flywheelRpm } = state;
     const totalScore = Math.floor(hud.score) + state.interactions.shardsCollected * 100;
-    const mins = Math.floor(hud.playTime / 60);
-    const secs = Math.floor(hud.playTime % 60);
+    const remaining = Math.max(0, hud.timeLimit - hud.playTime);
+    const mins = Math.floor(remaining / 60);
+    const secs = Math.floor(remaining % 60);
     const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
     // Visual misaligned symmetry axis beam across the center of the rose window
