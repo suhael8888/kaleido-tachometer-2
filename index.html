@@ -74,6 +74,27 @@
         </div>
       </section>
 
+      <!-- Level 1 Completion Panel -->
+      <section id="levelCompletePanel" class="overlay panel-overlay is-hidden" aria-label="Level Complete">
+        <div class="panel-card">
+          <h2>Level 1 Complete!</h2>
+          <p>You kept all flywheels balanced below redline.</p>
+          <p id="completeScoreBreakdown" class="panel-empty">Total Score: 0</p>
+          <button id="continueBtn" class="btn btn-play" type="button">Continue</button>
+          <button id="replayFromCompleteBtn" class="btn btn-nav" type="button">Restart Level 1</button>
+        </div>
+      </section>
+
+      <!-- Level Failed Panel -->
+      <section id="levelFailPanel" class="overlay panel-overlay is-hidden" aria-label="Level Failed">
+        <div class="panel-card">
+          <h2>Overload Failure</h2>
+          <p>A flywheel stayed above the redline limit too long.</p>
+          <p id="failScoreText" class="panel-empty">Score: 0</p>
+          <button id="restartLevelBtn" class="btn btn-play" type="button">Restart Level 1</button>
+        </div>
+      </section>
+
       <!-- In-Game Minimal HUD -->
       <div id="gameHud" class="game-hud is-hidden">
         <button id="backToMenuBtn" class="btn btn-hud" type="button">Menu</button>

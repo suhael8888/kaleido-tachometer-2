@@ -84,6 +84,9 @@
         safeHoldTime: 0,
         safeHoldTarget: 15, // seconds required below redline to complete Level 1
         level1Completed: false,
+        overheatTime: 0,
+        overheatLimit: 5, // seconds of continuous instability before failure
+        failed: false,
       },
     },
   };
@@ -105,6 +108,13 @@
   const gameHud = document.getElementById('gameHud');
   const playBtn = document.getElementById('playBtn');
   const backToMenuBtn = document.getElementById('backToMenuBtn');
+  const levelCompletePanel = document.getElementById('levelCompletePanel');
+  const levelFailPanel = document.getElementById('levelFailPanel');
+  const completeScoreBreakdown = document.getElementById('completeScoreBreakdown');
+  const failScoreText = document.getElementById('failScoreText');
+  const continueBtn = document.getElementById('continueBtn');
+  const replayFromCompleteBtn = document.getElementById('replayFromCompleteBtn');
+  const restartLevelBtn = document.getElementById('restartLevelBtn');
   const glowToggle = document.getElementById('glowToggle');
   const motionToggle = document.getElementById('motionToggle');
   const navButtons = document.querySelectorAll('[data-panel]');
@@ -161,6 +171,14 @@
     state.hud.guide.collectedShard = false;
     state.hud.guide.safeHoldTime = 0;
     state.hud.guide.level1Completed = false;
+    state.hud.guide.overheatTime = 0;
+    state.hud.guide.failed = false;
+    state.flywheelRpm = [1200, 1200, 1500];
+    state.tachNodes.forEach((node) => {
+      node.active = false;
+      node.level = 1;
+    });
+    hideAllPanels();
     resetInteractions();
   }
 
@@ -280,6 +298,21 @@
   function bindUI() {
     playBtn?.addEventListener('click', () => setScreen('playing'));
     backToMenuBtn?.addEventListener('click', () => setScreen('menu'));
+
+    continueBtn?.addEventListener('click', () => {
+      hideAllPanels();
+      state.hud.level = Math.max(2, state.hud.level + 1);
+      state.hud.guide.overheatTime = 0;
+      state.hud.guide.failed = false;
+    });
+
+    replayFromCompleteBtn?.addEventListener('click', () => {
+      resetPlayer();
+    });
+
+    restartLevelBtn?.addEventListener('click', () => {
+      resetPlayer();
+    });
 
     canvas.addEventListener('click', handleCanvasClick);
     window.addEventListener('keydown', (event) => handleKeyChange(event, true));
@@ -1230,16 +1263,35 @@
 
     // Level 1 objective: keep all flywheels below redline for the required duration
     const g = state.hud.guide;
-    if (!g.level1Completed && state.hud.level === 1) {
+    if (!g.level1Completed && !g.failed && state.hud.level === 1) {
       if (activeCount > 0 && !unstable) {
         g.safeHoldTime = Math.min(g.safeHoldTarget, g.safeHoldTime + dt);
+        g.overheatTime = Math.max(0, g.overheatTime - dt * 1.2);
         if (g.safeHoldTime >= g.safeHoldTarget) {
           g.level1Completed = true;
-          state.hud.score += 300; // completion bonus
+          const baseScore = Math.floor(state.hud.score);
+          const bonusShards = state.interactions.shardsCollected * 100;
+          const completionBonus = 300;
+          state.hud.score += completionBonus;
+          const total = baseScore + bonusShards + completionBonus;
+          if (completeScoreBreakdown) {
+            completeScoreBreakdown.textContent =
+              `Active: ${baseScore}  •  Shards: ${bonusShards}  •  Bonus: ${completionBonus}  •  Total: ${total}`;
+          }
+          levelCompletePanel?.classList.remove('is-hidden');
           spawnPulse(state.width / 2, state.height / 2, '#34f5a8', Math.min(state.width, state.height) * 0.45);
         }
       } else if (unstable) {
         g.safeHoldTime = Math.max(0, g.safeHoldTime - dt * 1.5);
+        g.overheatTime += dt;
+        if (g.overheatTime >= g.overheatLimit) {
+          g.failed = true;
+          const currentTotal = Math.floor(state.hud.score) + state.interactions.shardsCollected * 100;
+          if (failScoreText) {
+            failScoreText.textContent = `Score: ${currentTotal}  •  Held: ${g.safeHoldTime.toFixed(1)}s`;
+          }
+          levelFailPanel?.classList.remove('is-hidden');
+        }
       }
     }
   }
