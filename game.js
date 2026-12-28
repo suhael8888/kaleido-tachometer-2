@@ -52,8 +52,15 @@
       height: 36,
       facing: 1, // 1 = right, -1 = left
       grounded: false,
+      coyoteTimer: 0,
+      boostTimer: 0,
       animTime: 0,
       jumpBuffered: false,
+    },
+    interactions: {
+      shardsCollected: 0,
+      shardStates: [], // populated in resetInteractions()
+      pulses: [], // glowing ring bursts on object interaction
     },
   };
 
@@ -88,6 +95,25 @@
   }
 
   /**
+   * Resets interactive shard states and effect pulses.
+   */
+  function resetInteractions() {
+    state.interactions.shardsCollected = 0;
+    state.interactions.pulses = [];
+    state.interactions.shardStates = ENVIRONMENT.shardPairs.map(() => [
+      { active: true, respawnTimer: 0 },
+      { active: true, respawnTimer: 0 },
+    ]);
+  }
+
+  /**
+   * Spawns a glowing expanding ring effect at (x, y).
+   */
+  function spawnPulse(x, y, color, maxRadius = 46) {
+    state.interactions.pulses.push({ x, y, color, r: 8, maxRadius, alpha: 1 });
+  }
+
+  /**
    * Resets player position and velocity onto the main base platform.
    */
   function resetPlayer() {
@@ -98,8 +124,11 @@
     p.vy = 0;
     p.facing = 1;
     p.grounded = true;
+    p.coyoteTimer = 0.1;
+    p.boostTimer = 0;
     p.animTime = 0;
     p.jumpBuffered = false;
+    resetInteractions();
   }
 
   /**
@@ -486,17 +515,19 @@
    * Draws paired symmetry-shard mechanisms linked by a glowing harmonic beam.
    */
   function drawSymmetryShards(cx, width, height, t) {
-    for (const pair of ENVIRONMENT.shardPairs) {
+    ENVIRONMENT.shardPairs.forEach((pair, pairIdx) => {
       const bob = Math.sin(t * 2.1 + pair.phase) * 6;
       const y = height * pair.y + bob;
       const leftX = cx - width * pair.offsetX;
       const rightX = cx + width * pair.offsetX;
       const spin = t * 1.1 + pair.phase;
+      const pairState = state.interactions.shardStates[pairIdx];
+      const bothActive = pairState && pairState[0].active && pairState[1].active;
 
       // Connecting symmetry beam
       ctx.save();
       ctx.strokeStyle = pair.color;
-      ctx.globalAlpha = 0.24 + Math.sin(t * 3 + pair.phase) * 0.1;
+      ctx.globalAlpha = bothActive ? 0.24 + Math.sin(t * 3 + pair.phase) * 0.1 : 0.08;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 8]);
       ctx.beginPath();
@@ -506,7 +537,10 @@
       ctx.restore();
 
       // Mirrored diamond crystal shards
-      for (const [sx, dir] of [[leftX, 1], [rightX, -1]]) {
+      [[leftX, 1], [rightX, -1]].forEach(([sx, dir], sideIdx) => {
+        const isActive = !pairState || pairState[sideIdx].active;
+        if (!isActive) return;
+
         ctx.save();
         ctx.translate(sx, y);
         ctx.rotate(spin * dir);
@@ -537,7 +571,19 @@
         ctx.fill();
 
         ctx.restore();
-      }
+      });
+    });
+
+    // Expanding interaction pulse rings
+    for (const pulse of state.interactions.pulses) {
+      ctx.save();
+      ctx.strokeStyle = pulse.color;
+      ctx.globalAlpha = pulse.alpha;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(pulse.x, pulse.y, pulse.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -608,12 +654,21 @@
       }
     }
 
-    // Jump
-    if (p.jumpBuffered && p.grounded) {
+    // Update boost & coyote timers
+    if (p.boostTimer > 0) p.boostTimer = Math.max(0, p.boostTimer - dt);
+    if (p.grounded) {
+      p.coyoteTimer = 0.1;
+    } else {
+      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+    }
+
+    // Jump (with coyote time)
+    if (p.jumpBuffered && p.coyoteTimer > 0) {
       p.vy = jumpVelocity;
       p.grounded = false;
+      p.coyoteTimer = 0;
       p.jumpBuffered = false;
-    } else if (p.jumpBuffered && !p.grounded) {
+    } else if (p.jumpBuffered && p.coyoteTimer <= 0) {
       p.jumpBuffered = false;
     }
 
@@ -660,12 +715,86 @@
       }
     }
 
+    // Top ceiling boundary so the player never clips out of view
+    const topLimit = p.height + 10;
+    if (py < topLimit) {
+      py = topLimit;
+      if (p.vy < 0) p.vy = 0;
+    }
+
     // Floor fallback so player never leaves the single-screen arena
     const floorY = height * 0.96;
     if (py > floorY) {
       py = floorY;
       p.vy = 0;
       p.grounded = true;
+    }
+
+    // Interactive Symmetry-Shard collisions
+    const playerCenterX = px;
+    const playerCenterY = py - p.height * 0.5;
+    ENVIRONMENT.shardPairs.forEach((pair, pairIdx) => {
+      const bob = Math.sin(state.elapsedTime * 2.1 + pair.phase) * 6;
+      const sy = height * pair.y + bob;
+      const leftX = width * 0.5 - width * pair.offsetX;
+      const rightX = width * 0.5 + width * pair.offsetX;
+      const pairState = state.interactions.shardStates[pairIdx];
+      if (!pairState) return;
+
+      [leftX, rightX].forEach((sx, sideIdx) => {
+        const shard = pairState[sideIdx];
+        if (!shard.active) {
+          shard.respawnTimer -= dt;
+          if (shard.respawnTimer <= 0) {
+            shard.active = true;
+          }
+          return;
+        }
+
+        const dist = Math.hypot(playerCenterX - sx, playerCenterY - sy);
+        if (dist < pair.size + p.width * 0.6) {
+          shard.active = false;
+          shard.respawnTimer = 3.5;
+          state.interactions.shardsCollected += 1;
+          p.boostTimer = 0.25;
+          spawnPulse(sx, sy, pair.color, 52);
+        }
+      });
+    });
+
+    // Interactive Flywheel bounce boost collisions
+    if (p.boostTimer <= 0) {
+      for (const fw of ENVIRONMENT.flywheels) {
+        const fx = width * fw.x;
+        const fy = height * fw.y;
+        const fr = Math.min(width, height) * fw.r;
+        const dx = playerCenterX - fx;
+        const dy = playerCenterY - fy;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < fr + p.width * 0.45) {
+          const nx = dx / (dist || 1);
+          const ny = dy / (dist || 1);
+          px = fx + nx * (fr + p.width * 0.5);
+          py = fy + ny * (fr + p.width * 0.5) + p.height * 0.5;
+          p.vx = Math.sign(fw.speed) * maxSpeed * 0.9 + nx * maxSpeed * 0.5;
+          p.vy = jumpVelocity * 0.88;
+          p.grounded = false;
+          p.boostTimer = 0.28;
+          spawnPulse(fx, fy, fw.color, fr * 1.45);
+          break;
+        }
+      }
+    }
+
+    // Update expanding pulse rings
+    for (let i = state.interactions.pulses.length - 1; i >= 0; i--) {
+      const pulse = state.interactions.pulses[i];
+      pulse.r += dt * 160;
+      pulse.alpha = Math.max(0, 1 - pulse.r / pulse.maxRadius);
+      if (pulse.alpha <= 0) {
+        state.interactions.pulses.splice(i, 1);
+      }
     }
 
     // Save back as normalized coordinates
@@ -794,6 +923,27 @@
     if (state.screen === 'playing') {
       renderGameEnvironment(cx, cy, state.elapsedTime);
       drawPlayer();
+
+      // Compact shard interaction counter
+      ctx.save();
+      const badgeW = 128;
+      const badgeH = 34;
+      const bx = width - badgeW - 14;
+      const by = 14;
+      ctx.fillStyle = 'rgba(12, 16, 34, 0.72)';
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, badgeW, badgeH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffd166';
+      ctx.font = '700 13px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`Shards: ${state.interactions.shardsCollected}`, bx + badgeW / 2, by + badgeH / 2);
+      ctx.restore();
     }
   }
 
