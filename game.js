@@ -37,6 +37,24 @@
       glowEffects: true,
       backgroundRotation: true,
     },
+    keys: {
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+    },
+    player: {
+      x: 0.5, // normalized horizontally
+      y: 0.78, // normalized vertically (feet position)
+      vx: 0, // pixels/sec
+      vy: 0, // pixels/sec
+      width: 28,
+      height: 36,
+      facing: 1, // 1 = right, -1 = left
+      grounded: false,
+      animTime: 0,
+      jumpBuffered: false,
+    },
   };
 
   /** @type {HTMLCanvasElement | null} */
@@ -70,6 +88,21 @@
   }
 
   /**
+   * Resets player position and velocity onto the main base platform.
+   */
+  function resetPlayer() {
+    const p = state.player;
+    p.x = 0.5;
+    p.y = 0.84 - 0.02; // top of main base platform
+    p.vx = 0;
+    p.vy = 0;
+    p.facing = 1;
+    p.grounded = true;
+    p.animTime = 0;
+    p.jumpBuffered = false;
+  }
+
+  /**
    * Switches between the main menu and the game screen.
    * @param {'menu' | 'playing'} screen
    */
@@ -78,6 +111,7 @@
     hideAllPanels();
 
     if (screen === 'playing') {
+      resetPlayer();
       mainMenu?.classList.add('is-hidden');
       gameHud?.classList.remove('is-hidden');
     } else {
@@ -87,11 +121,45 @@
   }
 
   /**
-   * Wires up menu and navigation button interactions.
+   * Handles keyboard input for WASD and Arrow keys.
+   */
+  function handleKeyChange(event, isDown) {
+    switch (event.code) {
+      case 'ArrowLeft':
+      case 'KeyA':
+        state.keys.left = isDown;
+        break;
+      case 'ArrowRight':
+      case 'KeyD':
+        state.keys.right = isDown;
+        break;
+      case 'ArrowUp':
+      case 'KeyW':
+        if (isDown && !state.keys.up) {
+          state.player.jumpBuffered = true;
+        }
+        state.keys.up = isDown;
+        event.preventDefault();
+        break;
+      case 'ArrowDown':
+      case 'KeyS':
+        state.keys.down = isDown;
+        event.preventDefault();
+        break;
+      default:
+        break;
+    }
+  }
+
+  /**
+   * Wires up menu, navigation, and keyboard controls.
    */
   function bindUI() {
     playBtn?.addEventListener('click', () => setScreen('playing'));
     backToMenuBtn?.addEventListener('click', () => setScreen('menu'));
+
+    window.addEventListener('keydown', (event) => handleKeyChange(event, true));
+    window.addEventListener('keyup', (event) => handleKeyChange(event, false));
 
     navButtons.forEach((button) => {
       button.addEventListener('click', () => {
@@ -511,11 +579,202 @@
   }
 
   /**
+   * Updates player movement, gravity, jumping, and platform collisions.
+   */
+  function updatePlayer(dt) {
+    const p = state.player;
+    const { width, height } = state;
+
+    const maxSpeed = Math.max(240, width * 0.34);
+    const accel = maxSpeed * 9;
+    const friction = maxSpeed * 10;
+    const gravity = Math.max(1050, height * 2.15);
+    const jumpVelocity = -Math.max(460, height * 0.96);
+
+    // Horizontal input (WASD / Arrow keys)
+    const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
+    if (moveDir !== 0) {
+      p.vx += moveDir * accel * dt;
+      if (Math.abs(p.vx) > maxSpeed) {
+        p.vx = Math.sign(p.vx) * maxSpeed;
+      }
+      p.facing = moveDir;
+    } else if (Math.abs(p.vx) > 0) {
+      const decel = friction * dt;
+      if (Math.abs(p.vx) <= decel) {
+        p.vx = 0;
+      } else {
+        p.vx -= Math.sign(p.vx) * decel;
+      }
+    }
+
+    // Jump
+    if (p.jumpBuffered && p.grounded) {
+      p.vy = jumpVelocity;
+      p.grounded = false;
+      p.jumpBuffered = false;
+    } else if (p.jumpBuffered && !p.grounded) {
+      p.jumpBuffered = false;
+    }
+
+    // Drop faster when holding Down / S
+    const effectiveGravity = state.keys.down && !p.grounded ? gravity * 1.45 : gravity;
+    p.vy += effectiveGravity * dt;
+
+    // Convert normalized coordinates to pixels for collision resolution
+    let px = p.x * width;
+    let py = p.y * height;
+    const prevY = py;
+
+    px += p.vx * dt;
+    py += p.vy * dt;
+
+    // Horizontal arena bounds
+    const halfW = p.width / 2;
+    const margin = Math.max(24, width * 0.04);
+    if (px < margin + halfW) {
+      px = margin + halfW;
+      p.vx = 0;
+    } else if (px > width - margin - halfW) {
+      px = width - margin - halfW;
+      p.vx = 0;
+    }
+
+    // One-way top platform collisions
+    p.grounded = false;
+    if (p.vy >= 0 && !state.keys.down) {
+      for (const plat of ENVIRONMENT.platforms) {
+        const platLeft = width * (plat.x - plat.w / 2);
+        const platRight = width * (plat.x + plat.w / 2);
+        const platTop = height * (plat.y - plat.h / 2);
+
+        const withinX = px + halfW * 0.8 > platLeft && px - halfW * 0.8 < platRight;
+        const crossedTop = prevY <= platTop + 6 && py >= platTop;
+
+        if (withinX && crossedTop) {
+          py = platTop;
+          p.vy = 0;
+          p.grounded = true;
+          break;
+        }
+      }
+    }
+
+    // Floor fallback so player never leaves the single-screen arena
+    const floorY = height * 0.96;
+    if (py > floorY) {
+      py = floorY;
+      p.vy = 0;
+      p.grounded = true;
+    }
+
+    // Save back as normalized coordinates
+    p.x = px / width;
+    p.y = py / height;
+
+    // Advance animation timer faster while moving
+    const speedRatio = Math.abs(p.vx) / maxSpeed;
+    p.animTime += dt * (2.5 + speedRatio * 9);
+  }
+
+  /**
+   * Draws the animated stained-glass prism player character.
+   */
+  function drawPlayer() {
+    const p = state.player;
+    const px = p.x * state.width;
+    const py = p.y * state.height;
+    const moving = Math.abs(p.vx) > 12;
+    const speedRatio = Math.min(Math.abs(p.vx) / Math.max(240, state.width * 0.34), 1);
+
+    // Subtle idle bob / run bounce / jump squash-stretch
+    const bob = p.grounded
+      ? Math.abs(Math.sin(p.animTime)) * (moving ? 5 : 2)
+      : 0;
+    const stretchY = p.grounded ? 1 - Math.sin(p.animTime * 2) * 0.03 * speedRatio : (p.vy < 0 ? 1.12 : 0.94);
+    const stretchX = 1 / stretchY;
+    const lean = (p.vx / Math.max(240, state.width * 0.34)) * 0.14;
+
+    ctx.save();
+    ctx.translate(px, py - bob);
+
+    // Ground shadow
+    if (p.grounded) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(0, bob + 2, p.width * 0.55, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.rotate(lean);
+    ctx.scale(stretchX, stretchY);
+
+    if (state.settings.glowEffects) {
+      ctx.shadowBlur = 18;
+      ctx.shadowColor = '#38f2ff';
+    }
+
+    // Animated legs
+    const legSwing = p.grounded && moving ? Math.sin(p.animTime * 1.4) * 6 : (p.grounded ? 0 : 4);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-6, -10);
+    ctx.lineTo(-6 - legSwing, -1);
+    ctx.moveTo(6, -10);
+    ctx.lineTo(6 + legSwing, -1);
+    ctx.stroke();
+
+    // Prism torso
+    const bodyGrad = ctx.createLinearGradient(0, -p.height, 0, -8);
+    bodyGrad.addColorStop(0, '#38f2ff');
+    bodyGrad.addColorStop(0.55, '#34f5a8');
+    bodyGrad.addColorStop(1, '#ff4fd8');
+
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(-p.width / 2, -p.height, p.width, p.height - 8, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Expressive glowing visor & eye
+    const eyeOffsetX = p.facing * 4;
+    ctx.fillStyle = 'rgba(7, 8, 17, 0.85)';
+    ctx.beginPath();
+    ctx.roundRect(-9, -p.height + 7, 18, 9, 4.5);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(eyeOffsetX - 3, -p.height + 11.5, 2.2, 0, Math.PI * 2);
+    ctx.arc(eyeOffsetX + 3, -p.height + 11.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Floating spinning tachometer crown halo
+    const haloY = -p.height - 8 + Math.sin(p.animTime * 1.2) * 2;
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, haloY, 9, 3.2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
    * Updates game logic.
    * @param {number} dt - Delta time in seconds since the previous frame.
    */
   function update(dt) {
     state.elapsedTime += dt;
+    if (state.screen === 'playing') {
+      updatePlayer(dt);
+    }
   }
 
   /**
@@ -534,6 +793,7 @@
 
     if (state.screen === 'playing') {
       renderGameEnvironment(cx, cy, state.elapsedTime);
+      drawPlayer();
     }
   }
 
