@@ -304,6 +304,12 @@
       state.hud.level = Math.max(2, state.hud.level + 1);
       state.hud.guide.overheatTime = 0;
       state.hud.guide.failed = false;
+      state.flywheelRpm = [3200, 3600, 4100];
+      state.tachNodes.forEach((node) => {
+        node.active = true;
+        node.level = 2;
+      });
+      spawnPulse(state.width / 2, state.height / 2, '#ff4fd8', Math.min(state.width, state.height) * 0.48);
     });
 
     replayFromCompleteBtn?.addEventListener('click', () => {
@@ -1178,17 +1184,20 @@
    * and synchronized rotation angles while enforcing the safe limit below redline.
    */
   function updateTachometers(dt) {
+    const isLevel2Plus = state.hud.level >= 2;
     const baseTargets = [1200, 3200, 5800, 8200];
-    const couplingFactor = 0.35;
-    const visualScale = 0.024; // scales rad/s from real RPM for crisp readability
+    const couplingFactor = isLevel2Plus ? 0.58 : 0.35;
+    const waveAmp = isLevel2Plus ? 620 : 320;
+    const speedBoost = isLevel2Plus ? 1.25 : 1.0;
+    const visualScale = 0.024 * speedBoost; // scales rad/s from real RPM
 
     // 1. Compute each flywheel's base target from its own tachometer node
     const selfTargets = ENVIRONMENT.flywheels.map((_, idx) => {
       const node = state.tachNodes[idx];
       const baseRpm = node && node.active ? baseTargets[node.level] : baseTargets[0];
       const wave =
-        Math.sin(state.elapsedTime * (1.2 + idx * 0.45) + idx * 1.7) * 320 +
-        Math.sin(state.elapsedTime * 2.9 + idx) * 120;
+        Math.sin(state.elapsedTime * ((isLevel2Plus ? 1.75 : 1.2) + idx * 0.45) + idx * 1.7) * waveAmp +
+        Math.sin(state.elapsedTime * (isLevel2Plus ? 3.8 : 2.9) + idx) * (waveAmp * 0.38);
       return Math.min(state.safeMaxRpm, Math.max(600, baseRpm + wave));
     });
 
@@ -1442,8 +1451,28 @@
       ctx.restore();
     });
 
-    // Level 1 guided starter checklist & safe-hold objective (top-left below Menu button)
-    if (hud.level === 1 || hud.guide.level1Completed) {
+    // Level 2+ mode badge (top-left below Menu button)
+    if (hud.level >= 2) {
+      ctx.save();
+      const bx = 14;
+      const by = 58;
+      const bw = 228;
+      const bh = 36;
+      ctx.fillStyle = 'rgba(32, 12, 42, 0.8)';
+      ctx.strokeStyle = hud.anyUnstable ? 'rgba(255, 92, 119, 0.8)' : 'rgba(255, 79, 216, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ff8fe8';
+      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`LEVEL ${hud.level}: HARMONIC SURGE`, bx + 12, by + bh / 2);
+      ctx.restore();
+    } else if (hud.level === 1 || hud.guide.level1Completed) {
       const g = hud.guide;
       const steps = [
         { done: g.moved, label: 'Move & Jump (WASD / Arrows)' },
