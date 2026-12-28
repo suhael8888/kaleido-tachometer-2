@@ -1320,15 +1320,23 @@
   }
 
   /**
+   * Returns a smooth, capped difficulty scalar for gradual pressure ramping.
+   */
+  function getChallengeMultiplier() {
+    return Math.min(1.8, 1 + Math.max(0, state.hud.level - 1) * 0.18);
+  }
+
+  /**
    * Updates tachometer node needles, coupled flywheel RPMs across gear links,
    * and synchronized rotation angles while enforcing the safe limit below redline.
    */
   function updateTachometers(dt) {
     const isLevel2Plus = state.hud.level >= 2;
+    const challenge = getChallengeMultiplier();
     const baseTargets = [1200, 3200, 5800, 8200];
-    const couplingFactor = isLevel2Plus ? 0.58 : 0.35;
-    const waveAmp = isLevel2Plus ? 620 : 320;
-    const speedBoost = isLevel2Plus ? 1.25 : 1.0;
+    const couplingFactor = isLevel2Plus ? Math.min(0.7, 0.45 + (challenge - 1) * 0.25) : 0.35;
+    const waveAmp = isLevel2Plus ? Math.min(780, 480 * challenge) : 320;
+    const speedBoost = isLevel2Plus ? Math.min(1.45, 1.15 + (challenge - 1) * 0.2) : 1.0;
     const visualScale = 0.024 * speedBoost; // scales rad/s from real RPM
 
     // 1. Compute each flywheel's base target from its own tachometer node
@@ -1377,13 +1385,15 @@
   function updateHud(dt) {
     state.hud.playTime += dt;
 
-    // Misaligned symmetry axis shifts dynamically in Level 2+
+    // Misaligned symmetry axis shifts dynamically in Level 2+ with fair floor
     const axis = state.symmetryAxis;
     if (state.hud.level >= 2) {
+      const challenge = getChallengeMultiplier();
       axis.timer -= dt;
       if (axis.timer <= 0) {
         axis.misaligned = !axis.misaligned;
-        axis.timer = axis.misaligned ? 7.5 : 9.0;
+        const baseInterval = axis.misaligned ? 7.5 : 9.0;
+        axis.timer = Math.max(5.0, baseInterval / challenge);
         spawnPulse(state.width / 2, state.height / 2, axis.misaligned ? '#ff4fd8' : '#38f2ff', Math.min(state.width, state.height) * 0.34);
       }
     } else {
