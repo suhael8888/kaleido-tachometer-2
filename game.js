@@ -36,7 +36,11 @@
     settings: {
       glowEffects: true,
       backgroundRotation: true,
+      soundEnabled: true,
     },
+    particles: [],
+    screenShake: 0,
+    lastWarningSound: 0,
     keys: {
       left: false,
       right: false,
@@ -124,6 +128,99 @@
   const restartLevelBtn = document.getElementById('restartLevelBtn');
   const glowToggle = document.getElementById('glowToggle');
   const motionToggle = document.getElementById('motionToggle');
+  const soundToggle = document.getElementById('soundToggle');
+
+  // Lightweight zero-dependency Web Audio synthesizer
+  let audioCtx = null;
+  let bgMusicGain = null;
+
+  function ensureAudio() {
+    if (!state.settings.soundEnabled) return null;
+    if (!audioCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return null;
+      audioCtx = new AudioContextClass();
+      startBackgroundMusic();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function startBackgroundMusic() {
+    if (!audioCtx || bgMusicGain) return;
+    bgMusicGain = audioCtx.createGain();
+    bgMusicGain.gain.value = state.settings.soundEnabled ? 0.04 : 0;
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 520;
+
+    // Soft harmonic stained-glass drone chord (C4 + G4 + B4)
+    [130.81, 196.0, 246.94].forEach((freq) => {
+      const osc = audioCtx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      osc.connect(filter);
+      osc.start();
+    });
+
+    filter.connect(bgMusicGain);
+    bgMusicGain.connect(audioCtx.destination);
+  }
+
+  function playTone(freq, duration, type = 'sine', volume = 0.09, slideTo = null) {
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+    const now = ctxAudio.currentTime;
+    const osc = ctxAudio.createOscillator();
+    const gain = ctxAudio.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(gain);
+    gain.connect(ctxAudio.destination);
+    osc.start(now);
+    osc.stop(now + duration);
+  }
+
+  function playJumpSound() {
+    playTone(260, 0.14, 'sine', 0.07, 520);
+  }
+
+  function playNodeSound(level) {
+    const base = [260, 392, 523.25, 659.25][level] || 392;
+    playTone(base, 0.22, 'triangle', 0.09, base * 1.12);
+  }
+
+  function playWarningSound() {
+    if (state.elapsedTime - state.lastWarningSound < 1.1) return;
+    state.lastWarningSound = state.elapsedTime;
+    playTone(210, 0.18, 'sawtooth', 0.045, 160);
+  }
+
+  /**
+   * Spawns glowing spark particles for feedback on jumps, nodes, shards, and collapses.
+   */
+  function spawnParticles(x, y, color, count = 10, speed = 130) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = (0.35 + Math.random() * 0.65) * speed;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - 25,
+        life: 0.4 + Math.random() * 0.35,
+        maxLife: 0.75,
+        size: 2 + Math.random() * 3,
+        color,
+      });
+    }
+  }
   const navButtons = document.querySelectorAll('[data-panel]');
   const closeButtons = document.querySelectorAll('.panel-close');
   const panels = document.querySelectorAll('.panel-overlay');
@@ -250,6 +347,9 @@
     const nx = state.width * node.x;
     const ny = state.height * node.y;
     spawnPulse(nx, ny, node.color, 44);
+    spawnParticles(nx, ny, node.color, 12, 150);
+    playNodeSound(node.level);
+    state.screenShake = Math.max(state.screenShake, 3);
 
     // Adjusting the upper-center node realigns a misaligned symmetry axis
     if (node.flywheelIdx === 2 && state.symmetryAxis.misaligned) {
@@ -391,6 +491,13 @@
 
     motionToggle?.addEventListener('change', (event) => {
       state.settings.backgroundRotation = event.target.checked;
+    });
+
+    soundToggle?.addEventListener('change', (event) => {
+      state.settings.soundEnabled = event.target.checked;
+      if (bgMusicGain && audioCtx) {
+        bgMusicGain.gain.setValueAtTime(event.target.checked ? 0.04 : 0, audioCtx.currentTime);
+      }
     });
   }
 
@@ -1069,6 +1176,8 @@
       p.grounded = false;
       p.coyoteTimer = 0;
       p.jumpBuffered = false;
+      playJumpSound();
+      spawnParticles(p.x * width, p.y * height, '#38f2ff', 7, 90);
     } else if (p.jumpBuffered && p.coyoteTimer <= 0) {
       p.jumpBuffered = false;
     }
@@ -1482,6 +1591,8 @@
       } else if (unstable) {
         g.safeHoldTime = Math.max(0, g.safeHoldTime - dt * 1.5);
         g.overheatTime += dt;
+        playWarningSound();
+        state.screenShake = Math.max(state.screenShake, 2.5);
         if (g.overheatTime >= g.overheatLimit) {
           triggerGameOver('A flywheel overheated past the redline limit.');
         }
@@ -1772,6 +1883,18 @@
    */
   function update(dt) {
     state.elapsedTime += dt;
+    state.screenShake = Math.max(0, state.screenShake - dt * 18);
+
+    // Update particle sparks
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 220 * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+
     if (state.screen === 'playing') {
       updateTachometers(dt);
       updatePlayer(dt);
@@ -1788,6 +1911,13 @@
     const cy = height / 2;
     const maxR = Math.hypot(cx, cy);
 
+    ctx.save();
+    if (state.screenShake > 0.1) {
+      const sx = (Math.random() - 0.5) * state.screenShake * 2;
+      const sy = (Math.random() - 0.5) * state.screenShake * 2;
+      ctx.translate(sx, sy);
+    }
+
     ctx.fillStyle = CONFIG.backgroundColor;
     ctx.fillRect(0, 0, width, height);
 
@@ -1796,8 +1926,22 @@
     if (state.screen === 'playing') {
       renderGameEnvironment(cx, cy, state.elapsedTime);
       drawPlayer();
+
+      // Draw glowing spark particles
+      for (const pt of state.particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
       drawHud();
     }
+
+    ctx.restore();
   }
 
   /**
