@@ -81,6 +81,9 @@
         moved: false,
         activatedNode: false,
         collectedShard: false,
+        safeHoldTime: 0,
+        safeHoldTarget: 15, // seconds required below redline to complete Level 1
+        level1Completed: false,
       },
     },
   };
@@ -156,6 +159,8 @@
     state.hud.guide.moved = false;
     state.hud.guide.activatedNode = false;
     state.hud.guide.collectedShard = false;
+    state.hud.guide.safeHoldTime = 0;
+    state.hud.guide.level1Completed = false;
     resetInteractions();
   }
 
@@ -1222,6 +1227,21 @@
     if (state.interactions.shardsCollected > 0) {
       state.hud.guide.collectedShard = true;
     }
+
+    // Level 1 objective: keep all flywheels below redline for the required duration
+    const g = state.hud.guide;
+    if (!g.level1Completed && state.hud.level === 1) {
+      if (activeCount > 0 && !unstable) {
+        g.safeHoldTime = Math.min(g.safeHoldTarget, g.safeHoldTime + dt);
+        if (g.safeHoldTime >= g.safeHoldTarget) {
+          g.level1Completed = true;
+          state.hud.score += 300; // completion bonus
+          spawnPulse(state.width / 2, state.height / 2, '#34f5a8', Math.min(state.width, state.height) * 0.45);
+        }
+      } else if (unstable) {
+        g.safeHoldTime = Math.max(0, g.safeHoldTime - dt * 1.5);
+      }
+    }
   }
 
   function hudScoreValue() {
@@ -1370,24 +1390,24 @@
       ctx.restore();
     });
 
-    // Level 1 guided starter checklist (compact top-left panel below Menu button)
-    if (hud.level === 1) {
+    // Level 1 guided starter checklist & safe-hold objective (top-left below Menu button)
+    if (hud.level === 1 || hud.guide.level1Completed) {
       const g = hud.guide;
       const steps = [
         { done: g.moved, label: 'Move & Jump (WASD / Arrows)' },
         { done: g.activatedNode, label: 'Adjust a Node (Click / Space)' },
         { done: g.collectedShard, label: 'Collect a Symmetry Shard' },
       ];
-      const allDone = g.moved && g.activatedNode && g.collectedShard;
+      const holdRatio = Math.min(1, g.safeHoldTime / g.safeHoldTarget);
 
       ctx.save();
       const gx = 14;
       const gy = 58;
-      const gw = 228;
-      const gh = allDone ? 36 : 86;
+      const gw = 236;
+      const gh = g.level1Completed ? 42 : 118;
 
-      ctx.fillStyle = 'rgba(12, 16, 34, 0.78)';
-      ctx.strokeStyle = allDone ? 'rgba(52, 245, 168, 0.65)' : 'rgba(255, 209, 102, 0.45)';
+      ctx.fillStyle = 'rgba(12, 16, 34, 0.8)';
+      ctx.strokeStyle = g.level1Completed ? 'rgba(52, 245, 168, 0.78)' : hud.anyUnstable ? 'rgba(255, 92, 119, 0.75)' : 'rgba(255, 209, 102, 0.48)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(gx, gy, gw, gh, 10);
@@ -1397,21 +1417,41 @@
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
 
-      if (allDone) {
+      if (g.level1Completed) {
         ctx.fillStyle = '#34f5a8';
-        ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-        ctx.fillText('✓ Level 1 Guide Complete!', gx + 12, gy + gh / 2);
+        ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+        ctx.fillText('★ LEVEL 1 COMPLETE! (+300)', gx + 12, gy + gh / 2);
       } else {
         ctx.fillStyle = '#ffd166';
         ctx.font = '700 10px system-ui, -apple-system, sans-serif';
-        ctx.fillText('LEVEL 1 GUIDE', gx + 12, gy + 15);
+        ctx.fillText('LEVEL 1 OBJECTIVES', gx + 12, gy + 15);
 
         ctx.font = '500 11px system-ui, -apple-system, sans-serif';
         steps.forEach((step, i) => {
-          const sy = gy + 36 + i * 20;
+          const sy = gy + 34 + i * 18;
           ctx.fillStyle = step.done ? '#34f5a8' : '#d8e0f7';
           ctx.fillText(`${step.done ? '✓' : '○'} ${step.label}`, gx + 12, sy);
         });
+
+        // Safe-hold duration progress bar
+        ctx.fillStyle = hud.anyUnstable ? '#ff99aa' : '#38f2ff';
+        ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+        const holdLabel = `Hold Safe RPM: ${g.safeHoldTime.toFixed(1)} / ${g.safeHoldTarget}s`;
+        ctx.fillText(holdLabel, gx + 12, gy + 92);
+
+        const barX = gx + 12;
+        const barY = gy + 104;
+        const barW = gw - 24;
+        const barH = 6;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, barW, barH, 3);
+        ctx.fill();
+
+        ctx.fillStyle = hud.anyUnstable ? '#ff5c77' : '#34f5a8';
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, Math.max(0, barW * holdRatio), barH, 3);
+        ctx.fill();
       }
 
       ctx.restore();
