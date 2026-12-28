@@ -8,14 +8,76 @@
 </head>
 <body>
   <main class="game-wrapper">
-    <header class="game-header">
-      <h1>Kaleido Tachometer</h1>
-    </header>
-
     <div class="canvas-container">
       <canvas id="gameCanvas" aria-label="Kaleido Tachometer game screen">
         Your browser does not support the HTML5 Canvas element.
       </canvas>
+
+      <!-- Main Menu Overlay -->
+      <section id="mainMenu" class="overlay menu-overlay" aria-label="Main Menu">
+        <div class="menu-card">
+          <p class="menu-eyebrow">Precision • Rhythm • Prism</p>
+          <h1 class="menu-title">Kaleido Tachometer</h1>
+
+          <button id="playBtn" class="btn btn-play" type="button">
+            Play
+          </button>
+
+          <nav class="menu-nav" aria-label="Game Navigation">
+            <button class="btn btn-nav" type="button" data-panel="howToPlayPanel">
+              How to Play
+            </button>
+            <button class="btn btn-nav" type="button" data-panel="settingsPanel">
+              Settings
+            </button>
+            <button class="btn btn-nav" type="button" data-panel="scoresPanel">
+              High Scores
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- Info Panels -->
+      <section id="howToPlayPanel" class="overlay panel-overlay is-hidden" aria-label="How to Play">
+        <div class="panel-card">
+          <h2>How to Play</h2>
+          <p>Keep the tachometer needle locked inside the glowing prism zones as the kaleidoscope shifts and accelerates.</p>
+          <ul class="panel-list">
+            <li>Match the target RPM band to build your combo.</li>
+            <li>React quickly to stained-glass color shifts.</li>
+            <li>Avoid redline overloads to stay in the run.</li>
+          </ul>
+          <button class="btn btn-nav panel-close" type="button">Back to Menu</button>
+        </div>
+      </section>
+
+      <section id="settingsPanel" class="overlay panel-overlay is-hidden" aria-label="Settings">
+        <div class="panel-card">
+          <h2>Settings</h2>
+          <div class="setting-row">
+            <label for="glowToggle">Glow Effects</label>
+            <input id="glowToggle" type="checkbox" checked />
+          </div>
+          <div class="setting-row">
+            <label for="motionToggle">Background Rotation</label>
+            <input id="motionToggle" type="checkbox" checked />
+          </div>
+          <button class="btn btn-nav panel-close" type="button">Back to Menu</button>
+        </div>
+      </section>
+
+      <section id="scoresPanel" class="overlay panel-overlay is-hidden" aria-label="High Scores">
+        <div class="panel-card">
+          <h2>High Scores</h2>
+          <p class="panel-empty">No scores recorded yet. Hit <strong>Play</strong> to set the first record!</p>
+          <button class="btn btn-nav panel-close" type="button">Back to Menu</button>
+        </div>
+      </section>
+
+      <!-- In-Game Minimal HUD -->
+      <div id="gameHud" class="game-hud is-hidden">
+        <button id="backToMenuBtn" class="btn btn-hud" type="button">Menu</button>
+      </div>
     </div>
   </main>
 
