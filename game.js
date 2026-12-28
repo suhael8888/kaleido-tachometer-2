@@ -409,6 +409,11 @@
       { x: 0.87, y: 0.78, r: 0.09, spokes: 8, speed: -0.65, color: '#ffd166' },
       { x: 0.5, y: 0.22, r: 0.068, spokes: 6, speed: 0.9, color: '#38f2ff' },
     ],
+    links: [
+      { a: 0, b: 1, ratio: 1.0, color: '#ffd166' },
+      { a: 0, b: 2, ratio: 0.75, color: '#38f2ff' },
+      { a: 1, b: 2, ratio: 0.75, color: '#38f2ff' },
+    ],
     shardPairs: [
       { offsetX: 0.17, y: 0.54, size: 15, color: '#ff4fd8', phase: 0 },
       { offsetX: 0.32, y: 0.3, size: 13, color: '#38f2ff', phase: 1.6 },
@@ -771,7 +776,33 @@
   }
 
   /**
-   * Renders the full single-screen Phase 3–6 stained-glass environment.
+   * Draws synchronized drive-belt conduits connecting linked flywheels.
+   */
+  function drawFlywheelLinks(t) {
+    const { width, height } = state;
+
+    for (const link of ENVIRONMENT.links) {
+      const fwA = ENVIRONMENT.flywheels[link.a];
+      const fwB = ENVIRONMENT.flywheels[link.b];
+      const rpmAvg = ((state.flywheelRpm[link.a] || 0) + (state.flywheelRpm[link.b] || 0)) * 0.5;
+      const intensity = Math.min(1, rpmAvg / state.redlineRpm);
+
+      ctx.save();
+      ctx.strokeStyle = link.color;
+      ctx.globalAlpha = 0.18 + intensity * 0.4;
+      ctx.lineWidth = 2 + intensity * 2;
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -t * (rpmAvg / 45);
+      ctx.beginPath();
+      ctx.moveTo(width * fwA.x, height * fwA.y);
+      ctx.lineTo(width * fwB.x, height * fwB.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders the full single-screen Phase 3–8 stained-glass environment.
    */
   function renderGameEnvironment(cx, cy, t) {
     const { width, height } = state;
@@ -780,7 +811,10 @@
     // 1. Rose-window architectural tracery & decorative patterns
     drawRoseWindowTracery(cx, cy, arenaR, t);
 
-    // 2. Mechanical rotating flywheels (driven by tachometer nodes)
+    // 2. Synchronized drive-belt links connecting flywheels
+    drawFlywheelLinks(t);
+
+    // 3. Mechanical rotating flywheels (driven by tachometer nodes & links)
     ENVIRONMENT.flywheels.forEach((fw, idx) => {
       drawFlywheel(
         width * fw.x,
@@ -1083,33 +1117,51 @@
   }
 
   /**
-   * Updates tachometer node needles, continuously changing flywheel RPMs,
-   * and rotation angles while enforcing the safe limit below redline.
+   * Updates tachometer node needles, coupled flywheel RPMs across gear links,
+   * and synchronized rotation angles while enforcing the safe limit below redline.
    */
   function updateTachometers(dt) {
     const baseTargets = [1200, 3200, 5800, 8200];
+    const couplingFactor = 0.35;
+    const visualScale = 0.024; // scales rad/s from real RPM for crisp readability
 
+    // 1. Compute each flywheel's base target from its own tachometer node
+    const selfTargets = ENVIRONMENT.flywheels.map((_, idx) => {
+      const node = state.tachNodes[idx];
+      const baseRpm = node && node.active ? baseTargets[node.level] : baseTargets[0];
+      const wave =
+        Math.sin(state.elapsedTime * (1.2 + idx * 0.45) + idx * 1.7) * 320 +
+        Math.sin(state.elapsedTime * 2.9 + idx) * 120;
+      return Math.min(state.safeMaxRpm, Math.max(600, baseRpm + wave));
+    });
+
+    // 2. Blend in coupled influence from connected flywheels using gear ratios
+    const coupledTargets = [...selfTargets];
+    for (const link of ENVIRONMENT.links) {
+      const pullToA = selfTargets[link.b] * link.ratio;
+      const pullToB = selfTargets[link.a] / link.ratio;
+      coupledTargets[link.a] += (pullToA - selfTargets[link.a]) * couplingFactor;
+      coupledTargets[link.b] += (pullToB - selfTargets[link.b]) * couplingFactor;
+    }
+
+    // 3. Smoothly update RPMs, needles, and synchronized rotation angles
     state.tachNodes.forEach((node, idx) => {
       const targetAngle = node.active
         ? -Math.PI * 0.8 + (node.level / 3) * (Math.PI * 1.6)
         : -Math.PI * 0.8;
       node.needleAngle += (targetAngle - node.needleAngle) * Math.min(1, dt * 8);
 
-      // Continuous harmonic fluctuation so RPM values change dynamically
-      const baseRpm = node.active ? baseTargets[node.level] : baseTargets[0];
-      const wave =
-        Math.sin(state.elapsedTime * (1.2 + idx * 0.45) + idx * 1.7) * 420 +
-        Math.sin(state.elapsedTime * 2.9 + idx) * 180;
-      const desiredRpm = Math.min(state.safeMaxRpm, Math.max(600, baseRpm + wave));
-
-      // Smoothly ramp current RPM toward desired RPM, clamped strictly below redline
-      const currentRpm = state.flywheelRpm[node.flywheelIdx];
+      const fIdx = node.flywheelIdx;
+      const desiredRpm = Math.min(state.safeMaxRpm, Math.max(600, coupledTargets[fIdx]));
+      const currentRpm = state.flywheelRpm[fIdx];
       const nextRpm = currentRpm + (desiredRpm - currentRpm) * Math.min(1, dt * 2.4);
-      state.flywheelRpm[node.flywheelIdx] = Math.min(state.safeMaxRpm, Math.max(400, nextRpm));
+      state.flywheelRpm[fIdx] = Math.min(state.safeMaxRpm, Math.max(400, nextRpm));
 
-      const fw = ENVIRONMENT.flywheels[node.flywheelIdx];
-      const speedRatio = state.flywheelRpm[node.flywheelIdx] / 3000;
-      state.flywheelAngles[node.flywheelIdx] += fw.speed * speedRatio * dt;
+      // Angular velocity omega = rpm * (2 * PI / 60), signed by wheel direction
+      const fw = ENVIRONMENT.flywheels[fIdx];
+      const dir = Math.sign(fw.speed) || 1;
+      const omega = state.flywheelRpm[fIdx] * ((Math.PI * 2) / 60) * visualScale;
+      state.flywheelAngles[fIdx] += dir * omega * dt;
     });
   }
 
