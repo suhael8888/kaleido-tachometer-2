@@ -71,6 +71,13 @@
     flywheelRpm: [1200, 1200, 1500],
     redlineRpm: 9000,
     safeMaxRpm: 8850, // hard governor cap strictly below redline
+    hud: {
+      score: 0,
+      playTime: 0,
+      level: 1,
+      unstableThreshold: 0.78, // ratio of redlineRpm
+      anyUnstable: false,
+    },
   };
 
   /** @type {HTMLCanvasElement | null} */
@@ -137,6 +144,10 @@
     p.boostTimer = 0;
     p.animTime = 0;
     p.jumpBuffered = false;
+    state.hud.score = 0;
+    state.hud.playTime = 0;
+    state.hud.level = 1;
+    state.hud.anyUnstable = false;
     resetInteractions();
   }
 
@@ -1166,6 +1177,178 @@
   }
 
   /**
+   * Updates HUD timer, score, level progression, and instability detection.
+   */
+  function updateHud(dt) {
+    state.hud.playTime += dt;
+
+    let unstable = false;
+    let activeCount = 0;
+    for (let i = 0; i < state.flywheelRpm.length; i++) {
+      const ratio = state.flywheelRpm[i] / state.redlineRpm;
+      if (ratio >= state.hud.unstableThreshold) {
+        unstable = true;
+      }
+      if (state.tachNodes[i]?.active) {
+        activeCount += 1;
+      }
+    }
+    state.hud.anyUnstable = unstable;
+
+    // Earn points steadily when running active, stable flywheels
+    if (activeCount > 0 && !unstable) {
+      state.hud.score += activeCount * 15 * dt;
+    }
+
+    const shardBonus = state.interactions.shardsCollected * 100;
+    const totalScore = Math.floor(state.hud.score) + shardBonus;
+    state.hud.level = 1 + Math.floor(totalScore / 500);
+  }
+
+  /**
+   * Draws the Phase 9 HUD: score, timer, level, flywheel speeds, redline
+   * bars, and instability warning feedback.
+   */
+  function drawHud() {
+    const { width, height, hud, redlineRpm, flywheelRpm } = state;
+    const totalScore = Math.floor(hud.score) + state.interactions.shardsCollected * 100;
+    const mins = Math.floor(hud.playTime / 60);
+    const secs = Math.floor(hud.playTime % 60);
+    const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    // Pulsing edge vignette when any flywheel is unstable
+    if (hud.anyUnstable) {
+      const pulse = 0.22 + Math.sin(state.elapsedTime * 9) * 0.14;
+      const danger = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        Math.min(width, height) * 0.28,
+        width / 2,
+        height / 2,
+        Math.hypot(width, height) * 0.52
+      );
+      danger.addColorStop(0, 'rgba(255, 60, 90, 0)');
+      danger.addColorStop(1, `rgba(255, 60, 90, ${pulse})`);
+      ctx.fillStyle = danger;
+      ctx.fillRect(0, 0, width, height);
+
+      // Top-center instability warning pill
+      ctx.save();
+      const alertW = 280;
+      const alertH = 30;
+      const ax = (width - alertW) / 2;
+      const ay = 16;
+      ctx.fillStyle = 'rgba(48, 10, 20, 0.88)';
+      ctx.strokeStyle = '#ff5c77';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(ax, ay, alertW, alertH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ff99aa';
+      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('WARNING: FLYWHEEL UNSTABLE', width / 2, ay + alertH / 2);
+      ctx.restore();
+    }
+
+    // Top-right stat pill: Score | Timer | Level
+    ctx.save();
+    const pillW = 276;
+    const pillH = 36;
+    const px = width - pillW - 14;
+    const py = 14;
+    ctx.fillStyle = 'rgba(12, 16, 34, 0.78)';
+    ctx.strokeStyle = hud.anyUnstable ? 'rgba(255, 92, 119, 0.75)' : 'rgba(56, 242, 255, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = '#ffd166';
+    ctx.textAlign = 'left';
+    ctx.fillText(`SCORE ${totalScore}`, px + 16, py + pillH / 2);
+
+    ctx.fillStyle = '#38f2ff';
+    ctx.textAlign = 'center';
+    ctx.fillText(timeStr, px + pillW * 0.56, py + pillH / 2);
+
+    ctx.fillStyle = '#34f5a8';
+    ctx.textAlign = 'right';
+    ctx.fillText(`LVL ${hud.level}`, px + pillW - 16, py + pillH / 2);
+    ctx.restore();
+
+    // Bottom-center flywheel telemetry strip with redline indicators
+    const cardW = 132;
+    const cardH = 34;
+    const gap = 10;
+    const totalW = flywheelRpm.length * cardW + (flywheelRpm.length - 1) * gap;
+    const startX = (width - totalW) / 2;
+    const startY = height - cardH - 10;
+
+    flywheelRpm.forEach((rpm, idx) => {
+      const ratio = Math.min(1, rpm / redlineRpm);
+      const isUnstable = ratio >= hud.unstableThreshold;
+      const isWarn = ratio >= 0.65 && !isUnstable;
+      const statusColor = isUnstable ? '#ff5c77' : isWarn ? '#ffd166' : '#34f5a8';
+      const cx = startX + idx * (cardW + gap);
+
+      ctx.save();
+      ctx.fillStyle = isUnstable ? 'rgba(54, 12, 22, 0.88)' : 'rgba(12, 16, 34, 0.78)';
+      ctx.strokeStyle = isUnstable ? '#ff5c77' : 'rgba(255, 255, 255, 0.2)';
+      ctx.lineWidth = isUnstable ? 2 : 1;
+      ctx.beginPath();
+      ctx.roundRect(cx, startY, cardW, cardH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Label + RPM
+      ctx.fillStyle = '#eef2ff';
+      ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`FW-${idx + 1}`, cx + 8, startY + 6);
+
+      ctx.fillStyle = statusColor;
+      ctx.textAlign = 'right';
+      ctx.fillText(`${Math.round(rpm)} RPM`, cx + cardW - 8, startY + 6);
+
+      // Bar + redline tick marker
+      const barX = cx + 8;
+      const barY = startY + 22;
+      const barW = cardW - 16;
+      const barH = 5;
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, barH, 3);
+      ctx.fill();
+
+      ctx.fillStyle = statusColor;
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, Math.max(4, barW * ratio), barH, 3);
+      ctx.fill();
+
+      // Redline marker at threshold
+      const markX = barX + barW * hud.unstableThreshold;
+      ctx.strokeStyle = '#ff5c77';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(markX, barY - 2);
+      ctx.lineTo(markX, barY + barH + 2);
+      ctx.stroke();
+
+      ctx.restore();
+    });
+  }
+
+  /**
    * Updates game logic.
    * @param {number} dt - Delta time in seconds since the previous frame.
    */
@@ -1174,6 +1357,7 @@
     if (state.screen === 'playing') {
       updateTachometers(dt);
       updatePlayer(dt);
+      updateHud(dt);
     }
   }
 
@@ -1194,27 +1378,7 @@
     if (state.screen === 'playing') {
       renderGameEnvironment(cx, cy, state.elapsedTime);
       drawPlayer();
-
-      // Compact shard interaction counter
-      ctx.save();
-      const badgeW = 128;
-      const badgeH = 34;
-      const bx = width - badgeW - 14;
-      const by = 14;
-      ctx.fillStyle = 'rgba(12, 16, 34, 0.72)';
-      ctx.strokeStyle = 'rgba(255, 209, 102, 0.5)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(bx, by, badgeW, badgeH, 999);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffd166';
-      ctx.font = '700 13px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`Shards: ${state.interactions.shardsCollected}`, bx + badgeW / 2, by + badgeH / 2);
-      ctx.restore();
+      drawHud();
     }
   }
 
