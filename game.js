@@ -63,6 +63,11 @@
       pulses: [], // glowing ring bursts on object interaction
     },
     unstableTiles: [],
+    symmetryAxis: {
+      misaligned: false,
+      timer: 8.0, // seconds until next axis shift
+      angle: 0, // smoothed visual tilt angle (radians)
+    },
     tachNodes: [
       { x: 0.25, y: 0.78, flywheelIdx: 0, level: 1, active: false, color: '#ffd166', needleAngle: 0 },
       { x: 0.75, y: 0.78, flywheelIdx: 1, level: 1, active: false, color: '#ffd166', needleAngle: 0 },
@@ -181,6 +186,9 @@
     state.hud.guide.overheatTime = 0;
     state.hud.guide.failed = false;
     state.flywheelRpm = [1200, 1200, 1500];
+    state.symmetryAxis.misaligned = false;
+    state.symmetryAxis.timer = 8.0;
+    state.symmetryAxis.angle = 0;
     state.tachNodes.forEach((node) => {
       node.active = false;
       node.level = 1;
@@ -222,6 +230,13 @@
     const nx = state.width * node.x;
     const ny = state.height * node.y;
     spawnPulse(nx, ny, node.color, 44);
+
+    // Adjusting the upper-center node realigns a misaligned symmetry axis
+    if (node.flywheelIdx === 2 && state.symmetryAxis.misaligned) {
+      state.symmetryAxis.misaligned = false;
+      state.symmetryAxis.timer = 10.0;
+      spawnPulse(state.width / 2, state.height / 2, '#38f2ff', Math.min(state.width, state.height) * 0.36);
+    }
   }
 
   /**
@@ -1002,8 +1017,9 @@
     const gravity = Math.max(1050, height * 2.15);
     const jumpVelocity = -Math.max(460, height * 0.96);
 
-    // Horizontal input (WASD / Arrow keys)
-    const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
+    // Horizontal input (WASD / Arrow keys; inverted while symmetry axis is misaligned)
+    const rawMoveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
+    const moveDir = state.symmetryAxis.misaligned ? -rawMoveDir : rawMoveDir;
     if (moveDir !== 0) {
       p.vx += moveDir * accel * dt;
       if (Math.abs(p.vx) > maxSpeed) {
@@ -1361,6 +1377,21 @@
   function updateHud(dt) {
     state.hud.playTime += dt;
 
+    // Misaligned symmetry axis shifts dynamically in Level 2+
+    const axis = state.symmetryAxis;
+    if (state.hud.level >= 2) {
+      axis.timer -= dt;
+      if (axis.timer <= 0) {
+        axis.misaligned = !axis.misaligned;
+        axis.timer = axis.misaligned ? 7.5 : 9.0;
+        spawnPulse(state.width / 2, state.height / 2, axis.misaligned ? '#ff4fd8' : '#38f2ff', Math.min(state.width, state.height) * 0.34);
+      }
+    } else {
+      axis.misaligned = false;
+    }
+    const targetTilt = axis.misaligned ? 0.32 : 0; // ~18 degrees
+    axis.angle += (targetTilt - axis.angle) * Math.min(1, dt * 6);
+
     let unstable = false;
     let activeCount = 0;
     for (let i = 0; i < state.flywheelRpm.length; i++) {
@@ -1443,6 +1474,43 @@
     const mins = Math.floor(hud.playTime / 60);
     const secs = Math.floor(hud.playTime % 60);
     const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    // Visual misaligned symmetry axis beam across the center of the rose window
+    if (Math.abs(state.symmetryAxis.angle) > 0.01) {
+      ctx.save();
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate(state.symmetryAxis.angle);
+      ctx.strokeStyle = 'rgba(255, 79, 216, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.moveTo(0, -height * 0.6);
+      ctx.lineTo(0, height * 0.6);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (state.symmetryAxis.misaligned && !hud.anyUnstable) {
+      ctx.save();
+      const axW = 300;
+      const axH = 28;
+      const axX = (width - axW) / 2;
+      const axY = 16;
+      ctx.fillStyle = 'rgba(44, 12, 48, 0.86)';
+      ctx.strokeStyle = '#ff4fd8';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(axX, axY, axW, axH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffb3ef';
+      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('AXIS MISALIGNED — ADJUST TOP NODE', width / 2, axY + axH / 2);
+      ctx.restore();
+    }
 
     // Pulsing edge vignette when any flywheel is unstable
     if (hud.anyUnstable) {
